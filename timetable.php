@@ -139,6 +139,45 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 		.flight-modal-actions { display: flex; gap: 12px; margin-top: 24px; }
 		.flight-modal-actions button { flex: 1; }
 		
+		/* Airline logo in table */
+		.flight-number-cell {
+			display: flex;
+			align-items: center;
+			gap: 0.75rem;
+		}
+		
+		.airline-logo-table {
+			width: 40px;
+			height: 40px;
+			border-radius: 6px;
+			background: transparent;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			flex-shrink: 0;
+			overflow: hidden;
+		}
+		
+		.airline-logo-table img {
+			width: 100%;
+			height: 100%;
+			object-fit: contain;
+			border-radius: 4px;
+		}
+		
+		.airline-logo-table.fallback {
+			background: rgba(52, 65, 84, 0.3);
+			border: 1px solid var(--border);
+			font-size: 10px;
+			font-weight: 600;
+			color: var(--text-secondary);
+			padding: 0 6px;
+			text-align: center;
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		
 		@media (max-width: 480px) {
 			.flight-modal { padding: 10px; }
 			.flight-modal-content { max-width: 100%; border-radius: 8px; }
@@ -151,6 +190,13 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 			.airport-flag { font-size: 24px; }
 			.airport-icao { font-size: 18px; }
 			.time-value { font-size: 28px; }
+			.airline-logo-table {
+				width: 32px;
+				height: 32px;
+			}
+			.flight-number-cell {
+				gap: 0.5rem;
+			}
 		}
 	</style>
 </head>
@@ -331,7 +377,23 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 								$airlineLogoUrl = get_airline_logo_url($airlineIata, $airlineIcao, $airlineName);
 							?>
 							<tr>
-								<td data-label="Flight Number"><?php echo e($f['flight_number']); ?></td>
+								<td data-label="Flight Number">
+									<div class="flight-number-cell">
+										<?php 
+											$fallbackText = substr($airlineName ?: ($airlineIata ?: $airlineIcao ?: 'N/A'), 0, 3);
+											if ($airlineLogoUrl): 
+										?>
+											<div class="airline-logo-table" data-fallback="<?php echo htmlspecialchars($fallbackText, ENT_QUOTES, 'UTF-8'); ?>">
+												<img src="<?php echo e($airlineLogoUrl); ?>" alt="<?php echo e($airlineName ?: 'Airline'); ?>" onerror="handleLogoError(this);" />
+											</div>
+										<?php else: ?>
+											<div class="airline-logo-table fallback">
+												<?php echo e($fallbackText); ?>
+											</div>
+										<?php endif; ?>
+										<span><?php echo e($f['flight_number']); ?></span>
+									</div>
+								</td>
 								<td data-label="Airline Name"><?php echo e($airlineName ?: '-'); ?></td>
 								<td data-label="Aircraft"><?php echo e($f['aircraft']); ?></td>
 								<td data-label="Departure Airport"><?php 
@@ -445,6 +507,15 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 	</div>
 	
 	<script>
+		function handleLogoError(img) {
+			const container = img.parentElement;
+			if (container && container.dataset.fallback) {
+				container.classList.add('fallback');
+				container.textContent = container.dataset.fallback;
+				img.remove();
+			}
+		}
+		
 		let currentFlightData = null;
 		
 		function getCountryFlag(countryCode) {
