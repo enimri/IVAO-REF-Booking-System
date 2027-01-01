@@ -2,6 +2,7 @@
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/includes/helpers.php';
 require_once __DIR__ . '/includes/email.php';
+require_once __DIR__ . '/includes/calendar.php';
 
 require_login();
 $user = current_user();
@@ -117,6 +118,10 @@ $stmt = $pdo->prepare('
 $stmt->execute([$user['vid']]);
 $privateRequests = $stmt->fetchAll();
 
+// Calendar links need an event date, and something booked or approved
+$canExport = calendar_current_event($pdo) !== null;
+$hasExportable = $canExport && (!empty($bookings) || in_array('approved', array_column($privateRequests, 'status'), true));
+
 // Meta page variables
 $MetaPageTitle = "My Bookings - IVAO Middle East Division";
 $MetaPageDescription = "View and manage your booked flight slots and private slot requests on IVAO Middle East Division.";
@@ -228,6 +233,9 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 						<div class="card-header">
 							<h2>My Bookings</h2>
 							<div class="card-header-actions">
+								<?php if ($hasExportable): ?>
+									<a class="btn secondary btn-small" href="<?php echo e(base_url('booking_calendar.php')); ?>" title="Download all your bookings as a calendar file">Add All to Calendar</a>
+								<?php endif; ?>
 								<a class="btn secondary btn-small" href="<?php echo e(base_url('timetable.php')); ?>">
 									<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
 										<path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"></path>
@@ -294,6 +302,9 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 												?>
 											</td>
 											<td data-label="Actions">
+												<?php if ($canExport): ?>
+													<a class="btn secondary btn-small" href="<?php echo e(base_url('booking_calendar.php?flight_id=' . (int)$b['id'])); ?>">Add to Calendar</a>
+												<?php endif; ?>
 												<form method="post" style="display:inline;">
 													<input type="hidden" name="csrf" value="<?php echo e(csrf_token()); ?>" />
 													<input type="hidden" name="flight_id" value="<?php echo (int)$b['id']; ?>" />
@@ -389,6 +400,9 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 											</td>
 											<td data-label="Actions">
 												<?php if (in_array($req['status'], ['approved', 'rejected'], true)): ?>
+													<?php if ($canExport && $req['status'] === 'approved'): ?>
+														<a class="btn secondary btn-small" href="<?php echo e(base_url('booking_calendar.php?request_id=' . (int)$req['id'])); ?>">Add to Calendar</a>
+													<?php endif; ?>
 													<form method="post" style="display:inline;" onsubmit="return confirm('Are you sure you want to cancel this private slot request?');">
 														<input type="hidden" name="csrf" value="<?php echo e(csrf_token()); ?>" />
 														<input type="hidden" name="request_id" value="<?php echo (int)$req['id']; ?>" />
