@@ -2,6 +2,7 @@
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/includes/helpers.php';
 require_once __DIR__ . '/includes/email.php';
+require_once __DIR__ . '/includes/waitlist.php';
 
 $pdo = db();
 $tab = isset($_GET['tab']) && in_array($_GET['tab'], ['departure','arrival','private'], true) ? $_GET['tab'] : 'departure';
@@ -42,6 +43,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			}
 			$stmt = $pdo->prepare('INSERT INTO bookings (flight_id, booked_by_vid) VALUES (?, ?)');
 			$stmt->execute([$flightId, $user['vid']]);
+			// They have the slot now, so they no longer need to wait for it
+			waitlist_leave($pdo, $flightId, (string)$user['vid']);
 			
 			// Get flight details for email
 			$stmt = $pdo->prepare('SELECT * FROM flights WHERE id = ?');
@@ -75,18 +78,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 					}
 				}
 				
-				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'success', 'Booking cleared.');
+				$promotedVid = waitlist_promote_next($pdo, $flightId);
+				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'success', 'Booking cleared.' . ($promotedVid ? ' The slot went to the next pilot on the waitlist (VID ' . $promotedVid . ').' : ''));
 			} else {
 				$stmt = $pdo->prepare('DELETE FROM bookings WHERE flight_id = ? AND booked_by_vid = ?');
 				$stmt->execute([$flightId, $user['vid']]);
 				
-				if ($stmt->rowCount() > 0 && $bookingData) {
-					// Send cancellation email
-					send_booking_cancellation_email($user, $bookingData);
+				if ($stmt->rowCount() > 0) {
+					if ($bookingData) {
+						// Send cancellation email
+						send_booking_cancellation_email($user, $bookingData);
+					}
+					waitlist_promote_next($pdo, $flightId);
 				}
 				
 				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'success', 'Your booking has been cancelled.');
 			}
+		} elseif ($action === 'join_waitlist') {
+			if (!$isOpen) {
+				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'error', 'Booking is currently not available. The system is closed.');
+			}
+			$stmt = $pdo->prepare('SELECT booked_by_vid FROM bookings WHERE flight_id = ?');
+			$stmt->execute([$flightId]);
+			$booking = $stmt->fetch();
+			if (!$booking) {
+				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'error', 'This slot is free, so you can book it directly.');
+			}
+			if ($booking['booked_by_vid'] === $user['vid']) {
+				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'error', 'You already have this slot.');
+			}
+			if (!waitlist_join($pdo, $flightId, (string)$user['vid'])) {
+				redirect_with_message(base_url('timetable.php?tab=' . $tab), 'error', 'You are already on the waitlist for this flight.');
+			}
+			$position = waitlist_positions_for_user($pdo, (string)$user['vid'])[$flightId] ?? 0;
+			redirect_with_message(base_url('timetable.php?tab=' . $tab), 'success', 'You joined the waitlist (position ' . $position . '). If the slot frees up, it will be booked for you and you will get an email.');
+		} elseif ($action === 'leave_waitlist') {
+			waitlist_leave($pdo, $flightId, (string)$user['vid']);
+			redirect_with_message(base_url('timetable.php?tab=' . $tab), 'success', 'You left the waitlist.');
 		}
 	}
 }
@@ -94,6 +122,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $stmt = $pdo->prepare('SELECT f.*, b.booked_by_vid FROM flights f LEFT JOIN bookings b ON b.flight_id = f.id WHERE f.category = ? ORDER BY f.departure_time_zulu ASC');
 $stmt->execute([$tab === 'private' ? 'private' : $tab]);
 $flights = $stmt->fetchAll();
+$waitlistCounts = waitlist_counts($pdo);
+$myWaitlist = !empty(current_user()['vid']) ? waitlist_positions_for_user($pdo, (string)current_user()['vid']) : [];
 
 // Meta page variables
 $MetaPageTitle = "Timetable - IVAO Middle East Division";
@@ -411,7 +441,14 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 										$currentUserVid = current_user()['vid'] ?? '';
 										$isBooked = !empty($f['booked_by_vid']);
 										$isBookedByUser = $isBooked && $f['booked_by_vid'] === $currentUserVid;
+										$waitingCount = $waitlistCounts[(int)$f['id']] ?? 0;
+										$myPosition = $myWaitlist[(int)$f['id']] ?? 0;
 										$buttonText = $isBooked ? 'Booked' : 'Details';
+										if ($myPosition > 0) {
+											$buttonText = 'Waitlist #' . $myPosition;
+										} elseif ($isBooked && $waitingCount > 0) {
+											$buttonText = 'Booked · ' . $waitingCount . ' waiting';
+										}
 										$buttonClass = $isBooked ? 'btn danger btn-small' : 'btn secondary btn-small';
 									?>
 									<button class="<?php echo e($buttonClass); ?>" onclick="openFlightModal(<?php echo htmlspecialchars(json_encode([
@@ -434,6 +471,8 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 										'is_open' => $isOpen,
 										'is_admin' => is_admin(),
 										'current_user_vid' => $currentUserVid,
+										'waitlist_count' => $waitingCount,
+										'waitlist_position' => $myPosition,
 										'points_criteria' => $pointsCriteria
 									]), ENT_QUOTES, 'UTF-8'); ?>)"><?php echo e($buttonText); ?></button>
 								</td>
@@ -487,6 +526,7 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 				<div class="award-points" id="modalBookingInfo" style="display: none;">
 					<strong>Booked by VID:</strong> <span id="modalBookedByVid"></span>
 				</div>
+				<div class="award-points" id="modalWaitlistInfo" style="display: none;"></div>
 				<div class="flight-modal-actions">
 					<button class="btn secondary" onclick="closeFlightModal()">Close</button>
 					<form method="post" id="modalBookForm" style="flex: 1; display: none;">
@@ -500,6 +540,18 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 						<input type="hidden" name="flight_id" id="modalCancelFlightId" />
 						<input type="hidden" name="action" value="unbook" />
 						<button class="btn danger btn-block" type="submit" onclick="return confirm('Cancel this booking?')">Cancel Booking</button>
+					</form>
+					<form method="post" id="modalJoinWaitlistForm" style="flex: 1; display: none;">
+						<input type="hidden" name="csrf" value="<?php echo e(csrf_token()); ?>" />
+						<input type="hidden" name="flight_id" class="modal-waitlist-flight-id" />
+						<input type="hidden" name="action" value="join_waitlist" />
+						<button class="btn primary btn-block" type="submit">Join Waitlist</button>
+					</form>
+					<form method="post" id="modalLeaveWaitlistForm" style="flex: 1; display: none;">
+						<input type="hidden" name="csrf" value="<?php echo e(csrf_token()); ?>" />
+						<input type="hidden" name="flight_id" class="modal-waitlist-flight-id" />
+						<input type="hidden" name="action" value="leave_waitlist" />
+						<button class="btn secondary btn-block" type="submit">Leave Waitlist</button>
 					</form>
 				</div>
 			</div>
@@ -650,6 +702,26 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 		else {
 			bookForm.style.display = 'none';
 			cancelForm.style.display = 'none';
+		}
+		
+		// Waitlist: offered on slots booked by someone else
+		const joinWaitlistForm = document.getElementById('modalJoinWaitlistForm');
+		const leaveWaitlistForm = document.getElementById('modalLeaveWaitlistForm');
+		const waitlistInfoEl = document.getElementById('modalWaitlistInfo');
+		document.querySelectorAll('.modal-waitlist-flight-id').forEach(el => { el.value = flightData.id; });
+		const waitCount = flightData.waitlist_count || 0;
+		const myPos = flightData.waitlist_position || 0;
+		const bookedByOther = flightData.booked_by_vid && flightData.booked_by_vid !== flightData.current_user_vid;
+		joinWaitlistForm.style.display = (isLoggedIn && bookedByOther && !myPos && flightData.is_open) ? 'block' : 'none';
+		leaveWaitlistForm.style.display = (isLoggedIn && myPos) ? 'block' : 'none';
+		if (myPos) {
+			waitlistInfoEl.innerHTML = 'You are <strong>#' + myPos + '</strong> on the waitlist. If the slot frees up, it will be booked for you and you will get an email.';
+			waitlistInfoEl.style.display = 'block';
+		} else if (flightData.booked_by_vid && waitCount > 0) {
+			waitlistInfoEl.innerHTML = '<strong>' + waitCount + '</strong> pilot' + (waitCount === 1 ? '' : 's') + ' on the waitlist';
+			waitlistInfoEl.style.display = 'block';
+		} else {
+			waitlistInfoEl.style.display = 'none';
 		}
 		
 		modal.classList.add('active');
