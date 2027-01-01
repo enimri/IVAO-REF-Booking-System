@@ -2,6 +2,7 @@
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/includes/helpers.php';
 require_once __DIR__ . '/includes/email.php';
+require_once __DIR__ . '/includes/waitlist.php';
 
 require_login();
 $user = current_user();
@@ -55,6 +56,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		}
 	}
 	
+	if ($action === 'leave_waitlist' && $flightId > 0) {
+		waitlist_leave($pdo, $flightId, (string)$user['vid']);
+		redirect_with_message(base_url('my_bookings.php'), 'success', 'You left the waitlist.');
+	}
+	
 	if ($action === 'unbook' && $flightId > 0) {
 		// Get flight details before deletion
 		$stmt = $pdo->prepare('SELECT f.*, b.booked_by_vid FROM flights f INNER JOIN bookings b ON b.flight_id = f.id WHERE f.id = ?');
@@ -76,7 +82,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 				}
 			}
 			
-			redirect_with_message(base_url('my_bookings.php'), 'success', 'Booking cleared.');
+			$promotedVid = waitlist_promote_next($pdo, $flightId);
+			redirect_with_message(base_url('my_bookings.php'), 'success', 'Booking cleared.' . ($promotedVid ? ' The slot went to the next pilot on the waitlist (VID ' . $promotedVid . ').' : ''));
 		} else {
 			$stmt = $pdo->prepare('DELETE FROM bookings WHERE flight_id = ? AND booked_by_vid = ?');
 			$stmt->execute([$flightId, $user['vid']]);
@@ -85,6 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 				if ($bookingData) {
 					send_booking_cancellation_email($user, $bookingData);
 				}
+				waitlist_promote_next($pdo, $flightId);
 				redirect_with_message(base_url('my_bookings.php'), 'success', 'Your booking has been cancelled.');
 			} else {
 				redirect_with_message(base_url('my_bookings.php'), 'error', 'Unable to cancel booking.');
@@ -106,6 +114,19 @@ $stmt = $pdo->prepare('
 ');
 $stmt->execute([$user['vid']]);
 $bookings = $stmt->fetchAll();
+
+// Get flights the user is waiting for, with their place in line
+$myPositions = waitlist_positions_for_user($pdo, (string)$user['vid']);
+$waitlist = [];
+if (!empty($myPositions)) {
+	$ids = array_keys($myPositions);
+	$stmt = $pdo->prepare('SELECT * FROM flights WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY departure_time_zulu ASC');
+	$stmt->execute($ids);
+	foreach ($stmt->fetchAll() as $row) {
+		$row['waitlist_position'] = $myPositions[(int)$row['id']];
+		$waitlist[] = $row;
+	}
+}
 
 // Get user's private slot requests
 $stmt = $pdo->prepare('
@@ -307,6 +328,50 @@ $MetaPageImage = base_url('public/uploads/logo.png');
 							</div>
 						<?php endif; ?>
 					</div>
+					
+					<?php if (!empty($waitlist)): ?>
+					<!-- Waitlist Section -->
+					<div class="card" style="margin-top: 2rem;">
+						<div class="card-header">
+							<h2>My Waitlist</h2>
+						</div>
+						<p style="padding: 0 1rem; color: var(--text-secondary);">If one of these slots frees up and you are first in line, it is booked for you automatically and you get an email.</p>
+						<div class="table-wrapper" style="max-height: none;">
+							<table class="table">
+								<thead>
+									<tr>
+										<th>Category</th>
+										<th>Flight Number</th>
+										<th>Aircraft</th>
+										<th>Route</th>
+										<th>Departure (Z)</th>
+										<th>Place in Line</th>
+										<th>Actions</th>
+									</tr>
+								</thead>
+								<tbody>
+									<?php foreach ($waitlist as $w): ?>
+									<tr>
+										<td data-label="Category"><span class="badge info"><?php echo e($w['category']); ?></span></td>
+										<td data-label="Flight Number"><?php echo e($w['flight_number']); ?></td>
+										<td data-label="Aircraft"><?php echo e($w['aircraft']); ?></td>
+										<td data-label="Route"><?php echo e($w['origin_icao'] . ' → ' . $w['destination_icao']); ?></td>
+										<td data-label="Departure (Z)"><?php echo e($w['departure_time_zulu']); ?></td>
+										<td data-label="Place in Line">#<?php echo (int)$w['waitlist_position']; ?></td>
+										<td data-label="Actions">
+											<form method="post" style="display:inline;">
+												<input type="hidden" name="csrf" value="<?php echo e(csrf_token()); ?>" />
+												<input type="hidden" name="flight_id" value="<?php echo (int)$w['id']; ?>" />
+												<button class="btn secondary btn-small" name="action" value="leave_waitlist" onclick="return confirm('Leave the waitlist for this flight?')">Leave</button>
+											</form>
+										</td>
+									</tr>
+									<?php endforeach; ?>
+								</tbody>
+							</table>
+						</div>
+					</div>
+					<?php endif; ?>
 					
 					<!-- Private Slot Requests Section -->
 					<div class="card" style="margin-top: 2rem;">

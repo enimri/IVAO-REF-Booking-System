@@ -252,6 +252,40 @@ function send_private_slot_cancellation_email(array $user, array $request, strin
 }
 
 /**
+ * Send email telling a waitlisted pilot that a freed slot is now booked for them
+ *
+ * @param array $user User data (must contain 'email' and 'name' or 'vid')
+ * @param array $flight Flight data
+ * @return bool True if email was sent successfully
+ */
+function send_waitlist_promotion_email(array $user, array $flight): bool {
+	$email = $user['email'] ?? null;
+	if (empty($email)) {
+		return false;
+	}
+
+	$flightNumber = $flight['flight_number'] ?? 'N/A';
+	$subject = "Waitlist: You Got Flight {$flightNumber}";
+
+	$vars = [
+		'user_name' => $user['name'] ?? $user['vid'] ?? 'User',
+		'flight_number' => $flightNumber,
+		'airline_name' => $flight['airline_name'] ?? 'N/A',
+		'aircraft' => $flight['aircraft'] ?? 'N/A',
+		'origin' => $flight['origin_icao'] ?? 'N/A',
+		'destination' => $flight['destination_icao'] ?? 'N/A',
+		'departure_time' => $flight['departure_time_zulu'] ?? 'N/A',
+		'gate' => $flight['gate'] ?? 'N/A',
+	];
+	foreach ($vars as $k => $v) {
+		$vars[$k] = htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+	}
+	$vars['base_url'] = base_url('');
+
+	return send_email($email, $subject, get_email_template('waitlist_promotion', $vars));
+}
+
+/**
  * Send flight update notification email to all users who booked the flight
  * 
  * @param array $flight Flight data
@@ -504,7 +538,28 @@ function get_email_template(string $templateName, array $variables = []): string
 			<p><a href="' . htmlspecialchars($baseUrl . '/my_bookings.php', ENT_QUOTES, 'UTF-8') . '" class="button">View My Bookings</a></p>
 			<p>Best regards,<br>IVAO Middle East Division</p>';
 			break;
-			
+
+		case 'waitlist_promotion':
+			$content = '
+			<h2>You Got the Slot!</h2>
+			<p>Dear {user_name},</p>
+			<p>A slot you were waiting for has become free, and it is now booked for you.</p>
+			<div class="success-box">
+				<h3>Booking Details</h3>
+				<table>
+					<tr><td>Flight Number:</td><td>{flight_number}</td></tr>
+					<tr><td>Airline:</td><td>{airline_name}</td></tr>
+					<tr><td>Aircraft:</td><td>{aircraft}</td></tr>
+					<tr><td>Route:</td><td>{origin} → {destination}</td></tr>
+					<tr><td>Departure Time (UTC):</td><td>{departure_time}</td></tr>
+					<tr><td>Gate:</td><td>{gate}</td></tr>
+				</table>
+			</div>
+			<p>If you can no longer fly it, please cancel the booking so the next pilot in line gets it.</p>
+			<p><a href="' . htmlspecialchars($baseUrl . '/my_bookings.php', ENT_QUOTES, 'UTF-8') . '" class="button">View My Bookings</a></p>
+			<p>Best regards,<br>IVAO Middle East Division</p>';
+			break;
+
 		default:
 			$content = '<p>Email content not available.</p>';
 	}

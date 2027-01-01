@@ -116,6 +116,20 @@ CREATE TABLE `flights` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `flight_waitlist`
+-- (also created automatically by includes/waitlist.php if missing)
+--
+
+CREATE TABLE `flight_waitlist` (
+  `id` int(11) NOT NULL,
+  `flight_id` int(11) NOT NULL,
+  `vid` varchar(10) NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp()
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `private_slot_requests`
 --
 
@@ -200,6 +214,14 @@ ALTER TABLE `flights`
   ADD UNIQUE KEY `uniq_flight` (`flight_number`,`departure_time_zulu`,`category`);
 
 --
+-- Indexes for table `flight_waitlist`
+--
+ALTER TABLE `flight_waitlist`
+  ADD PRIMARY KEY (`id`),
+  ADD UNIQUE KEY `uniq_waitlist` (`flight_id`,`vid`),
+  ADD KEY `idx_waitlist_vid` (`vid`);
+
+--
 -- Indexes for table `private_slot_requests`
 --
 ALTER TABLE `private_slot_requests`
@@ -247,6 +269,12 @@ ALTER TABLE `flights`
   MODIFY `id` int(11) NOT NULL AUTO_INCREMENT;
 
 --
+-- AUTO_INCREMENT for table `flight_waitlist`
+--
+ALTER TABLE `flight_waitlist`
+  MODIFY `id` int(11) NOT NULL AUTO_INCREMENT;
+
+--
 -- AUTO_INCREMENT for table `private_slot_requests`
 --
 ALTER TABLE `private_slot_requests`
@@ -262,6 +290,12 @@ ALTER TABLE `private_slot_requests`
 ALTER TABLE `bookings`
   ADD CONSTRAINT `fk_booking_flight` FOREIGN KEY (`flight_id`) REFERENCES `flights` (`id`) ON DELETE CASCADE,
   ADD CONSTRAINT `fk_booking_user` FOREIGN KEY (`booked_by_vid`) REFERENCES `users` (`vid`) ON DELETE CASCADE;
+
+--
+-- Constraints for table `flight_waitlist`
+--
+ALTER TABLE `flight_waitlist`
+  ADD CONSTRAINT `fk_waitlist_flight` FOREIGN KEY (`flight_id`) REFERENCES `flights` (`id`) ON DELETE CASCADE;
 
 --
 -- Constraints for table `private_slot_requests`
