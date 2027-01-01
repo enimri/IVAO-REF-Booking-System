@@ -16,6 +16,7 @@ A comprehensive flight slot booking system for IVAO divisions, allowing pilots t
 - 🏢 **Airline & Airport Management** - Manage airline and airport databases
 - 📝 **Private Slot Requests** - Users can request custom private flight slots with admin approval/rejection
 - 📖 **My Bookings** - View and manage personal bookings
+- 🗓️ **Calendar Export** - Download bookings as an .ics file with a reminder one hour before departure
 - 📧 **Email Notifications** - Automated email notifications for bookings, cancellations, and flight updates
 - 🗑️ **Request Management** - Delete individual private slot requests with confirmation
 
